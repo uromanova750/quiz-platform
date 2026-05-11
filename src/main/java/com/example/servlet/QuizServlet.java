@@ -7,16 +7,20 @@ import freemarker.template.Template;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.annotation.WebServlet;
 import jakarta.servlet.http.*;
+
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 
 @WebServlet("/quiz")
 public class QuizServlet extends HttpServlet {
+
     private QuizDAO quizDAO = new QuizDAO();
 
     @Override
-    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+
         HttpSession session = req.getSession(false);
         if (session == null || session.getAttribute("logged_in") == null) {
             resp.sendRedirect(req.getContextPath() + "/login");
@@ -31,12 +35,26 @@ public class QuizServlet extends HttpServlet {
 
         int quizId = Integer.parseInt(quizIdStr);
         String email = (String) session.getAttribute("user_email");
-        
         String restart = req.getParameter("restart");
+
         if (restart != null || session.getAttribute("quiz_" + quizId + "_index") == null) {
             if (quizDAO.hasRecentResult(quizId, email)) {
+                int secondsLeft = quizDAO.getSecondsUntilReset(quizId, email);
+
+                Map<String, Object> data = new HashMap<>();
+                data.put("user_name", session.getAttribute("user_name"));
+                data.put("seconds_left", secondsLeft);
+                data.put("quiz_id", quizId);
+
+                Configuration cfg = (Configuration) getServletContext()
+                    .getAttribute("freemarkerConfig");
+                Template template = cfg.getTemplate("cooldown.ftl");
                 resp.setContentType("text/html;charset=UTF-8");
-                resp.getWriter().write("<h3>Зачекайте 1 хвилину перед повторним проходженням цього квізу (Захист від спаму).</h3><br><a href='quizzes'>Назад до списку</a>");
+                try {
+                    template.process(data, resp.getWriter());
+                } catch (Exception e) {
+                    throw new ServletException(e);
+                }
                 return;
             }
             session.setAttribute("quiz_" + quizId + "_index", 0);
@@ -46,13 +64,11 @@ public class QuizServlet extends HttpServlet {
 
         Quiz quiz = quizDAO.getQuizById(quizId);
         if (quiz == null || quiz.getQuestions() == null || quiz.getQuestions().isEmpty()) {
-            resp.setContentType("text/html;charset=UTF-8");
-            resp.getWriter().write("<h3>У цьому квізі немає питань.</h3><br><a href='quizzes'>Назад до списку</a>");
+            resp.sendRedirect(req.getContextPath() + "/quizzes");
             return;
         }
-        
-        int currentIndex = (Integer) session.getAttribute("quiz_" + quizId + "_index");
 
+        int currentIndex = (Integer) session.getAttribute("quiz_" + quizId + "_index");
         if (currentIndex >= quiz.getQuestions().size()) {
             resp.sendRedirect(req.getContextPath() + "/result?id=" + quizId);
             return;
@@ -66,7 +82,8 @@ public class QuizServlet extends HttpServlet {
         data.put("totalQuestions", quiz.getQuestions().size());
         data.put("progress", (int) ((currentIndex / (double) quiz.getQuestions().size()) * 100));
 
-        Configuration cfg = (Configuration) getServletContext().getAttribute("freemarkerConfig");
+        Configuration cfg = (Configuration) getServletContext()
+            .getAttribute("freemarkerConfig");
         Template template = cfg.getTemplate("quiz.ftl");
         resp.setContentType("text/html;charset=UTF-8");
         try {
@@ -77,7 +94,9 @@ public class QuizServlet extends HttpServlet {
     }
 
     @Override
-    protected void doPost(HttpServletRequest req, HttpServletResponse resp) throws ServletException, IOException {
+    protected void doPost(HttpServletRequest req, HttpServletResponse resp)
+            throws ServletException, IOException {
+
         HttpSession session = req.getSession(false);
         if (session == null || session.getAttribute("logged_in") == null) {
             resp.sendRedirect(req.getContextPath() + "/login");
@@ -87,15 +106,15 @@ public class QuizServlet extends HttpServlet {
         int quizId = Integer.parseInt(req.getParameter("quizId"));
         int answerId = -1;
         if (req.getParameter("answerId") != null) {
-             answerId = Integer.parseInt(req.getParameter("answerId"));
+            answerId = Integer.parseInt(req.getParameter("answerId"));
         }
 
         Quiz quiz = quizDAO.getQuizById(quizId);
         int currentIndex = (Integer) session.getAttribute("quiz_" + quizId + "_index");
-        
         final int finalAnswerId = answerId;
-        boolean isCorrect = quiz.getQuestions().get(currentIndex).getAnswers().stream()
-                .anyMatch(a -> a.getId() == finalAnswerId && a.isCorrect());
+
+        boolean isCorrect = quiz.getQuestions().get(currentIndex).getAnswers()
+            .stream().anyMatch(a -> a.getId() == finalAnswerId && a.isCorrect());
 
         if (isCorrect) {
             int score = (Integer) session.getAttribute("quiz_" + quizId + "_score");
